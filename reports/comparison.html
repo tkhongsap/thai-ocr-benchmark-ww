@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Thai OCR benchmark · Token Factory and Gemini</title>
+<style>
+:root{color-scheme:dark;--paper:#09131e;--panel:#101f2d;--line:#293c4d;--text:#f2f6fa;--soft:#a8bbcb;--mint:#60e3c2;--gold:#ffb078;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--text);font:16px/1.45 "Avenir Next","Segoe UI",sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{max-width:1180px;padding:0 38px;margin:auto}
+header,nav,.brand,.row,.key,.actions,.tag{display:flex;align-items:center}
+header,nav,.row{justify-content:space-between}
+header{height:74px;border-bottom:1px solid var(--line)}
+.brand{gap:12px;font-weight:650;letter-spacing:-.4px;font-size:17px}
+.brand svg{width:31px;color:var(--mint)}
+button{cursor:pointer;color:inherit;font:inherit;border:0;background:none}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.actions{gap:24px;color:var(--soft);font:12px var(--mono)}
+.print{display:flex;align-items:center;gap:9px;border:1px solid #41576a;padding:9px 15px;border-radius:8px;font:600 13px "Avenir Next","Segoe UI",sans-serif;color:var(--text)}
+.print:hover{background:var(--line)}
+.hero{position:relative;isolation:isolate;padding:42px 0 34px}
+.art{position:absolute;right:0;height:100%;top:0;width:37%;z-index:-1}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(42px,5.1vw,68px);line-height:1.13;letter-spacing:-.058em;font-weight:650}
+.hero p{color:var(--soft);font-size:18px;margin-top:12px;max-width:63%}
+nav{gap:20px;flex-wrap:wrap;padding-bottom:21px}
+.toggle{display:flex;background:#060e16;border:1px solid var(--line);padding:4px;border-radius:12px;gap:4px}
+.toggle button{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 17px;border-radius:8px;color:var(--soft);font-size:14px;font-weight:600}
+.toggle button:hover{color:white}
+.toggle button[aria-pressed=true]{color:var(--text);background:#203749;box-shadow:inset 0 0 0 1px #354d61}
+.toggle span{font:11px var(--mono);color:#b0c4d5}
+.context{font:12px var(--mono);color:var(--soft)}
+.context b{font-weight:500;color:#e3eef7}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.panel{border:1px solid var(--line);border-radius:18px;background:var(--panel);padding:25px 28px 22px;min-width:0}
+h2{font-size:23px;letter-spacing:-.7px;font-weight:600}
+.tag{font:11px var(--mono);letter-spacing:.05em;text-transform:uppercase;gap:6px;color:var(--soft)}
+.panel>p{font-size:14px;color:var(--soft);margin-top:4px}
+.gauge{width:100%;display:block;height:187px;margin:8px auto 0;overflow:visible}
+.gauge path,.gauge line{fill:none}
+.gauge text{fill:var(--soft);font:11px var(--mono)}
+.gauge .delta{fill:var(--text);font:600 32px "Avenir Next","Segoe UI",sans-serif;letter-spacing:-1px}
+.gauge .lead{fill:var(--mint);font:600 13px "Avenir Next","Segoe UI",sans-serif}
+.mint{color:var(--mint)}.gold{color:var(--gold)}
+.scores{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin:0 0 4px}
+.scores>div+div{border-left:1px solid var(--line)}
+.key{gap:8px;font-size:14px;font-weight:550}
+.key:before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:currentColor;flex-shrink:0}
+.key.gold:before{border-radius:2px}
+.scores .key{justify-content:center}
+.big{font-size:34px;letter-spacing:-1px;font-weight:600;line-height:1.24}
+.bars{margin:33px 0 22px}
+.track{margin:9px 0 23px;height:17px;border-radius:4px;background:#213547}
+.bar{height:100%;background:currentColor;border-radius:4px;animation:grow .55s ease-out;transform-origin:left}
+@keyframes grow{from{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){.bar{animation:none}}
+.duration{font:600 19px var(--mono);letter-spacing:-.04em}
+.saving{border-top:1px solid var(--line);padding-top:18px;display:flex;align-items:center;gap:17px}
+.saving b{font-size:35px;font-weight:600;letter-spacing:-1.6px;white-space:nowrap}
+.saving span{font-size:15px;color:#d0dfeb;max-width:215px}
+.insight{margin:22px 0 26px;font-size:17px;line-height:1.6;letter-spacing:-.14px}
+.insight b{font-weight:600}
+h3{font-size:21px;letter-spacing:-.6px;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:15px;table-layout:fixed}
+td,th{padding:12px 5px;border-bottom:1px solid var(--line);text-align:right;vertical-align:middle;overflow-wrap:anywhere}
+th{font-weight:500}
+thead th{font-weight:600}
+thead .key{justify-content:end}
+th:first-child{text-align:left;width:35%;color:var(--soft)}
+tbody tr:hover{background:var(--panel)}
+small{color:var(--soft);display:block;font-size:13px;font-weight:400;margin-top:3px}
+.foot{color:var(--soft);padding:22px 0 36px;font-size:14px}
+details{border-top:1px solid var(--line);padding:15px 0;margin-top:18px}
+summary{color:var(--text);cursor:pointer;font-weight:600}
+details p{margin-top:10px;max-width:85ch}
+[hidden]{display:none!important}
+.printheading{display:none}
+@media(max-width:870px){
+main{padding:0 22px}.panel{padding:20px 17px}.key{font-size:13px}.gauge{height:165px}.tag{font-size:10px}.big{font-size:29px}.art{width:32%}.saving b{font-size:30px}.hero p{font-size:16px}.grid{gap:14px}
+}
+@media(max-width:740px){
+.grid{grid-template-columns:1fr}.hero{padding:30px 0 22px}.hero p{max-width:100%;font-size:15px}.art{display:none}main{padding:0 16px}header{height:62px}.actions time{display:none}.print{font-size:12px;padding:7px 10px}.brand{font-size:15px;gap:7px}.brand svg{width:25px}
+h1{font-size:clamp(32px,8.85vw,46px)}nav{gap:13px;padding-bottom:14px}.toggle{width:100%}.toggle button{flex:1;gap:5px;flex-flow:column;padding:8px 3px;font-size:14px}.context{font-size:11px}.panel{border-radius:14px;padding:20px 17px}.gauge{height:170px}
+h2{font-size:21px}.bars{margin:23px 0 12px}.insight{font-size:16px;margin:18px 0 22px}.duration{font-size:17px}.saving span{font-size:14px}table{font-size:13px}td,th{padding:10px 3px}thead .key{display:block;font-size:12px}thead .key:before{display:none}small{font-size:11px}th:first-child{width:32%}
+}
+@page{size:A4;margin:12mm}
+@media print{
+:root{color-scheme:light;--paper:white;--text:#0c2337;--panel:white;--soft:#415465;--line:#c8d3d9;--mint:#007960;--gold:#9e4900}
+body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+main{padding:0}.art,.print,nav,details{display:none}header{height:36px}.actions time{display:block}.hero{padding:14px 0}.hero p{font-size:12px;max-width:none;margin-top:2px}h1{font-size:29px}.printheading{display:block;margin:10px 0;font-size:16px}
+section[hidden]{display:block!important}section+section{break-before:page}.grid{grid-template-columns:1fr 1fr}.gauge{height:140px}.panel{padding:12px}.panel>p,.key,.tag,small{font-size:11px}.panel h2{font-size:17px}.big,.saving b{font-size:23px}.bars{margin:21px 0 0}.track{background:#dde6ed}.bar{animation:none}.saving span{color:var(--text);font-size:12px}.insight{margin:12px 0;font-size:14px}td,th{padding:7px;font-size:12px}.foot{font-size:12px;padding:12px 0}
+}
+</style>
+<main>
+<header><div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M3 12V4h8M21 4h8v8M29 20v8h-8M11 28H3v-8M0 16h32"/><path stroke="white" d="M10 10h12M10 22h8"/></svg>OCR benchmark</div>
+<div class="actions"><time datetime="2026-12-14">14 DEC 2026</time><button class="print" onclick="window.print()"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM16 11.5h2"/></svg>Print / PDF</button></div></header>
+<div class="hero">
+<h1>Thai OCR benchmark</h1>
+<p>Token Factory vs. Gemini 3.5 Flash-Lite</p>
+<svg class="art" viewBox="0 0 380 170" aria-hidden="true">
+<defs><pattern id="dots" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#264356"/></pattern>
+<linearGradient id="scan"><stop stop-color="#60e3c2" stop-opacity="0"/><stop offset=".5" stop-color="#60e3c2"/><stop offset="1" stop-color="#60e3c2" stop-opacity="0"/></linearGradient></defs>
+<rect x="10" y="10" width="370" height="148" fill="url(#dots)"/>
+<g transform="translate(105 28) skewY(-6) skewX(16)">
+<rect x="-24" y="19" width="167" height="112" rx="8" fill="#0e2130" stroke="#305067"/>
+<rect x="-12" y="10" width="167" height="112" rx="8" fill="#132b3b" stroke="#4e7583"/>
+<rect width="167" height="112" rx="8" fill="#14313e" stroke="#679ba2"/>
+<text x="16" y="81" fill="#cafbef" font-family="Thonburi,Leelawadee UI,sans-serif" font-size="79">ก</text>
+<path d="M91 29h52M91 41h38M91 54h57M91 66h45M91 79h26" stroke="#5ca2a6" stroke-width="4" stroke-linecap="round"/>
+<path d="M13 42V27h15M61 27h15v15M76 73v15H61M28 88H13V73" stroke="#60e3c2" stroke-width="2" fill="none"/>
+<path d="M-75 59H234" stroke="url(#scan)" stroke-width="2"/>
+<circle cx="167" cy="59" r="3" fill="#93ffe6"/></g></svg>
+</div>
+<nav aria-label="Benchmark selection">
+<div class="toggle"><button aria-pressed="true" data-mode="accuracy">Accuracy <span>197 pages</span></button><button aria-pressed="false" data-mode="reliability">Reliability <span>679 pages</span></button></div>
+<div class="context" aria-live="polite"></div></nav>
+<div id="views"></div>
+</main>
+<script type="application/json" id="snapshot">{
+  "title": "Thai OCR benchmark",
+  "source": "Latest standalone runs · 14 December 2026, evening (Bangkok) · 16 workers · Token Factory and Gemini via OpenRouter (Google only). WW reliability and ThaiOCRBench accuracy are separate experiments. Optimized rules were tuned on part of ThaiOCRBench.",
+  "reliability": [
+    {
+      "name": "Typhoon R1",
+      "pages": 679,
+      "first": 672,
+      "success": 678,
+      "calls": 690,
+      "seconds": 478.132,
+      "cost_usd": null
+    },
+    {
+      "name": "Gemini 3.5 Flash-Lite",
+      "pages": 679,
+      "first": 674,
+      "success": 677,
+      "calls": 684,
+      "seconds": 255.354,
+      "cost_usd": 1.5530717
+    }
+  ],
+  "accuracy": [
+    {
+      "name": "Typhoon + Qwen4 35B A3B (Optimized)",
+      "pages": 197,
+      "success": 196,
+      "characters": 268659,
+      "edits": 16847,
+      "cer": 0.0627077447619473,
+      "ordered_cer": 0.07171544597426477,
+      "ordered_edits": 19267,
+      "ordered_length": 268659,
+      "numbers": 2900,
+      "missed": 194,
+      "calls": 468,
+      "seconds": 171.073,
+      "cost_usd": null
+    },
+    {
+      "name": "Gemini 3.5 Flash-Lite",
+      "pages": 197,
+      "success": 197,
+      "characters": 268659,
+      "edits": 22029,
+      "cer": 0.08199613636617423,
+      "ordered_cer": 0.09648290211755423,
+      "ordered_edits": 25921,
+      "ordered_length": 268659,
+      "numbers": 2900,
+      "missed": 208,
+      "calls": 197,
+      "seconds": 87.648,
+      "cost_usd": 0.3320019
+    }
+  ]
+}</script>
+<script>
+const data=JSON.parse(document.getElementById('snapshot').textContent);
+const pct=v=>(100*v).toFixed(2)+'%';
+const count=n=>n.toLocaleString('en-US');
+const time=s=>Math.floor(Math.round(s)/60)+'m '+String(Math.round(s)%60).padStart(2,'0')+'s';
+const money=v=>v===null?'Unmeasured':'$'+v.toFixed(2);
+const key=i=>'<span class="key '+(i?'gold':'mint')+'">'+(i?'Gemini':'Token Factory')+'</span>';
+const legend=['Token Factory','Gemini'];
+function gauge(scores,acc){
+ const gap=(100*(scores[0]-scores[1])).toFixed(2);
+ const arc=(r,c,w)=>'<path d="M '+(190-r)+' 166 a '+r+' '+r+' 0 0 1 '+(2*r)+' 0" pathLength="100" stroke="'+c+'" stroke-width="14" stroke-dasharray="'+w+' 100" />';
+ let ticks='';
+ for(let i=0;i<=20;i++){
+   const a=Math.PI*i/20;
+   const point=r=>[190-r*Math.cos(a),166-r*Math.sin(a)];
+   const [x,y]=point(151),[u,v]=point(i%5?155:160);
+   ticks+='<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+v+'" stroke="var(--soft)" opacity=".6"/>';
+ }
+ return `<svg class="gauge" viewBox="0 0 380 191" role="img" aria-label="Token Factory leads by ${gap} percentage points. Outer arc for Token Factory, inner arc for Gemini.">
+ ${ticks}${arc(137,'var(--line)',100)}${arc(114,'var(--line)',100)}
+ ${arc(137,'var(--mint)',scores[0]*100)}${arc(114,'var(--gold)',scores[1]*100)}
+ <g text-anchor="middle"><text x="46" y="184">0%</text><text x="337" y="184">100%</text>
+ <text x="190" y="125" class="delta">${acc?'+'+gap+' pp':'+1 page'}</text><text x="190" y="149" class="lead">Token Factory lead</text></g></svg>`;
+}
+function view(mode){
+ const acc=mode==='accuracy', rows=data[mode], [a,b]=rows;
+ const score=r=>acc?1-r.cer:r.success/r.pages;
+ const scores=rows.map(score);
+ const title=acc?'Text accuracy':'Page reliability';
+ const context=acc?'ThaiOCRBench':'WW documents';
+ const saving=(a.seconds-b.seconds)/a.seconds;
+ const metrics=[
+ ['Pages returned',r=>count(r.success)+' / '+count(r.pages)],
+ ...(acc?[
+ ['Character error rate',r=>pct(r.cer)],['Character edits',r=>count(r.edits)],
+ ['Ordered error rate',r=>pct(r.ordered_cer)],['Number recall',r=>pct(1-r.missed/r.numbers)],
+ ['Numbers missed',r=>count(r.missed)+' / '+count(r.numbers)]
+ ]:[['First pass',r=>count(r.first)],['Recovered',r=>count(r.success-r.first)],['Failed pages',r=>count(r.pages-r.success)]]),
+ ['API calls',r=>count(r.calls)],['Runtime',r=>time(r.seconds)],['Cost (USD)',r=>money(r.cost_usd)]
+ ];
+ const note=acc?`Typhoon + Qwen4 recorded <b class="mint">${count(b.edits-a.edits)} fewer character edits</b> and missed ${b.missed-a.missed} fewer numbers. Gemini returned text on all ${b.pages} pages.`:
+ `Typhoon recovered <b class="mint">${a.success-a.first} pages</b> after the first pass and finished one page ahead. Gemini completed the batch in ${time(b.seconds)}.`;
+ return `<section id="${mode}" ${acc?'':'hidden'}><h2 class="printheading">${context} · ${a.pages} pages · 16 workers · 14 Dec 2026</h2>
+ <div class="grid"><div class="panel">
+ <div class="row"><h2>${title}</h2><span class="tag">↑ Higher is better</span></div>
+ <p>${acc?'Scored against '+count(a.characters)+' reference characters':'Share of pages with usable text after retries'}</p>
+ ${gauge(scores,acc)}
+ <div class="scores">${scores.map((v,i)=>`<div>${key(i)}<div class="big">${pct(v)}</div></div>`).join('')}</div></div>
+ <div class="panel"><div class="row"><h2>Processing time</h2><span class="tag">↓ Lower is better</span></div>
+ <p>Elapsed time for ${a.pages} pages with 16 workers</p>
+ <div class="bars">${rows.map((r,i)=>`<div class="row">${key(i)}<span class="duration">${time(r.seconds)}</span></div><div class="track"><div class="bar ${i?'gold':'mint'}" style="width:${100*r.seconds/Math.max(a.seconds,b.seconds)}%"></div></div>`).join('')}</div>
+ <div class="saving"><b class="gold">${(100*saving).toFixed(1)}%</b><span>less time with Gemini on this workload</span></div></div></div>
+ <p class="insight">${note}</p>
+ <h3>Run details</h3>
+ <table aria-label="${context} comparison"><thead><tr><th scope="col">${context}</th><th scope="col">${key(0)}<small>${acc?'Typhoon + Qwen4 35B A3B':'Typhoon OCR 2B'}</small></th><th scope="col">${key(1)}<small>3.5 Flash-Lite via OpenRouter</small></th></tr></thead>
+ <tbody>${metrics.map(([name,fn])=>`<tr><th scope="row">${name}</th><td>${fn(a)}</td><td>${fn(b)}</td></tr>`).join('')}</tbody></table>
+ <div class="foot">14 December 2026 · Bangkok · One run per system. ${acc?'The optimized rules were tuned on part of ThaiOCRBench.':'Token Factory used Typhoon alone for WW. Reliability measures page completion.'}
+ <details><summary>How to read these results</summary>
+ <p>The accuracy gap is measured in percentage points (pp). The chart uses the full 0–100% scale. Times include retries and rendering, excluding initial splitting and final scoring.</p>
+ <p>${acc?'Text accuracy equals 100% minus the character error rate. Reference lines can match anywhere on a page. The ordered rate also counts reading order. Number recall counts exact number occurrences recovered in matched lines. Empty reads count toward errors.':'First pass counts pages accepted on the first attempt. Recovered pages needed additional calls. The final rate includes both groups, divided by all input pages.'}</p>
+ <p>Gemini costs come from OpenRouter receipts. Token Factory GPU costs were unmeasured. Each comparison describes these runs only.</p></details></div></section>`;
+}
+document.getElementById('views').innerHTML=view('accuracy')+view('reliability');
+const tabs=document.querySelectorAll('.toggle button');
+function select(mode){
+ for(const tab of tabs){
+  const active=tab.dataset.mode===mode;
+  tab.setAttribute('aria-pressed',String(active));
+  document.getElementById(tab.dataset.mode).hidden=!active;
+ }
+ document.querySelector('.context').innerHTML='<b>'+(mode==='accuracy'?'ThaiOCRBench':'WW documents')+'</b> · 16 workers';
+}
+tabs.forEach(tab=>tab.onclick=()=>select(tab.dataset.mode));
+select('accuracy');
+</script>
+</html>
