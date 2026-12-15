@@ -74,6 +74,7 @@ configs/*.local.json
 !reports/uc0129.json
 *.html
 !reports/benchmark.html
+!reports/comparison.html
 data/
 private/
 .thai-ocr-benchmark/
