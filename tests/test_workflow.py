@@ -7,10 +7,15 @@ import tempfile
 import unittest
 from unittest.mock import patch, Mock
 
-from thai_ocr import datasets, live, metrics, runner
-from thai_ocr.__main__ import BASELINE, main
+from thai_ocr import datasets, live, metrics, portable, runner
+from thai_ocr.__main__ import BASELINE, main, pdf_files
 from thai_ocr.report import render
 from tests.test_live import reply, stream, layout
+
+try:
+    HAS_PYMUPDF = bool(portable._fitz())
+except ValueError:
+    HAS_PYMUPDF = False
 
 
 def google_reply():
@@ -37,8 +42,9 @@ class Workflow(unittest.TestCase):
                             "TOKEN_FACTORY_ENDPOINT=http://example.com/v1/chat/completions")
         self.env.chmod(0o644)
         with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(ValueError):
-                runner.configure(self.env, ["flash-lite"], True)
+            if os.name != "nt":  # Windows protects the file with profile ACLs instead of a Unix mode
+                with self.assertRaises(ValueError):
+                    runner.configure(self.env, ["flash-lite"], True)
             self.env.chmod(0o600)
             self.assertEqual(runner.configure(self.env, ["flash-lite"], True), {"flash-lite": "placeholder"})
             with self.assertRaises(ValueError):
@@ -48,7 +54,7 @@ class Workflow(unittest.TestCase):
 
     def test_aggregate_and_static_report_match(self):
         data = json.loads(BASELINE.read_bytes())
-        self.assertEqual(render(data), (BASELINE.parent / "benchmark.html").read_text())
+        self.assertEqual(render(data), (BASELINE.parent / "benchmark.html").read_text(encoding="utf-8"))
         for row in data["accuracy"]:
             self.assertAlmostEqual(row["cer"], row["edits"] / row["characters"])
             self.assertEqual(row["pages"], 197)
@@ -167,11 +173,11 @@ class Workflow(unittest.TestCase):
                 if mode == "accuracy":
                     self.assertTrue(all(row["cer"] == 0 for row in data[mode]))
                 for receipt in root.glob("*/*.json"):
-                    self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
-                    self.assertNotIn("demo-", receipt.read_text())
+                    if os.name != "nt":
+                        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+                    self.assertNotIn("demo-", receipt.read_text(encoding="utf-8"))
 
-    @unittest.skipUnless(sys.platform == "darwin", "PDFKit and sips need macOS")
-    def test_synthetic_pdf_through_mac_render_and_both_workflows(self):
+    def synthetic_pdf(self):
         objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
                 b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 360 480]/Resources<<>>/Contents 4 0 R>>",
                 b"<</Length 18>>\nstream\n10 20 30 40 re f\nendstream"]
@@ -182,6 +188,41 @@ class Workflow(unittest.TestCase):
             pdf += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
         self.pdf.write_bytes(pdf + xref + b"trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n"
                              + str(len(pdf)).encode() + b"\n%%EOF\n")
-        pages = datasets.pdf_pages(self.pdf, self.folder / "data")
-        self.assertEqual(len(pages), 1)
-        self.run_comparison([(pid, pdf, "ยอด 42") for pid, pdf, _ in pages], True)
+
+    @unittest.skipUnless(sys.platform == "darwin", "PDFKit and sips need macOS")
+    def test_synthetic_pdf_through_mac_render_and_both_workflows(self):
+        self.synthetic_pdf()
+        with patch.dict(os.environ, {"THAI_OCR_RENDERER": "macos"}):
+            pages = datasets.pdf_pages(self.pdf, self.folder / "data")
+            self.assertEqual(len(pages), 1)
+            self.run_comparison([(pid, pdf, "ยอด 42") for pid, pdf, _ in pages], True)
+
+    @unittest.skipUnless(HAS_PYMUPDF, "the Windows and Linux renderer needs PyMuPDF")
+    def test_synthetic_pdf_through_portable_render_and_both_workflows(self):
+        self.synthetic_pdf()
+        with patch.dict(os.environ, {"THAI_OCR_RENDERER": "portable"}):
+            pages = datasets.pdf_pages(self.pdf, self.folder / "data")
+            self.assertEqual(len(pages), 1)
+            self.run_comparison([(pid, pdf, "ยอด 42") for pid, pdf, _ in pages], True)
+
+    def test_env_file_saved_by_notepad_with_a_byte_order_mark(self):
+        self.env.write_bytes(b"\xef\xbb\xbfGEMINI_API_KEY=placeholder\r\n")
+        self.env.chmod(0o600)
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(runner.configure(self.env, ["flash-lite"], True), {"flash-lite": "placeholder"})
+
+    def test_pdf_inputs_accept_folders_and_wildcards(self):
+        for name in ("b.pdf", "a.PDF", "note.txt"):
+            (self.folder / name).write_bytes(b"x")
+        expected = [self.folder / "a.PDF", self.folder / "b.pdf", self.pdf]
+        self.assertEqual(pdf_files([self.folder]), sorted(expected))
+        wildcard = [self.folder / "b.pdf", self.pdf]
+        if os.name == "nt":  # Windows wildcards ignore case
+            wildcard = sorted(wildcard + [self.folder / "a.PDF"])
+        self.assertEqual(pdf_files([self.folder / "*.pdf"]), wildcard)
+        self.assertEqual(pdf_files([self.pdf, self.folder / "b.pdf", self.pdf]), [self.pdf, self.folder / "b.pdf"])
+        with self.assertRaisesRegex(ValueError, "No PDF files"):
+            pdf_files([self.folder / "*.docx"])
+        bracket = self.folder / "report [final].pdf"
+        bracket.write_bytes(b"x")
+        self.assertEqual(pdf_files([bracket]), [bracket])

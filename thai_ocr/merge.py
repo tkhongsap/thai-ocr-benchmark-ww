@@ -5,7 +5,7 @@ import re
 
 from . import scoring
 
-SETTINGS = json.loads((Path(__file__).resolve().parents[1] / "configs/merge.json").read_text())
+SETTINGS = json.loads((Path(__file__).resolve().parents[1] / "configs/merge.json").read_text(encoding="utf-8"))
 ORDER = SETTINGS["order"]
 DIGIT = re.compile(r"\d")
 SPLIT = re.compile(r"\n|<br\s*/?>|</t[dh]>|</tr>|\|")

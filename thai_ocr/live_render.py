@@ -1,4 +1,4 @@
-"""The UC012 Mac renderer and thumbnail classifiers, using only PDFKit and sips."""
+"""The UC012 renderer and thumbnail classifiers. macOS uses PDFKit and sips; Windows and Linux use PyMuPDF."""
 import math
 import os
 from pathlib import Path
@@ -6,6 +6,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+
+from . import portable
 
 ROTATIONS = (0, 90, 180, 270)
 
@@ -108,6 +110,9 @@ def direction_pages(pdf, total, numbers, settings):
 def measure_pages(pdf, total, numbers, settings, reader=ink_share):
     """{page number: ink share} for pages of one PDF, from PDFKit thumbnails written to a private temporary
     folder that is removed after. The same function measures a whole document and a single-page PDF."""
+    if portable.active():
+        images = portable.thumbnails(pdf, total, numbers, settings["thumb_width"], settings["thumb_height"])
+        return {number: reader(image, settings) for number, image in images.items()}
     if sys.platform != "darwin":
         raise ValueError("The page-type measure needs macOS PDFKit (osascript).")
     found = {}
@@ -137,6 +142,9 @@ def turn(rotate):
 def render_page(pdf, long_side, settings, rotate=0):
     """The page as JPEG bytes, made with macOS sips in a private temporary folder that is removed after. With
     rotate the whole page is turned that many degrees clockwise; the long side stays `long_side`."""
+    if portable.active():
+        turn(rotate)
+        return portable.page_jpeg(pdf, long_side, settings["quality"], rotate)
     with tempfile.TemporaryDirectory(prefix="uc012-pipe-") as folder:
         os.chmod(folder, 0o700)
         target = Path(folder) / "page.jpg"
@@ -180,6 +188,10 @@ def render_half(pdf, part, long_side, overlap, settings, rotate=0):
     cut here, and sips compresses the half once. Both halves hold the middle strip: `overlap` is its share of
     the page height. (sips --cropOffset ignores an offset of 0, so the cut is not left to it.) With rotate the
     page is turned first and then cut, so top and bottom are those of the turned page."""
+    if portable.active():
+        turn(rotate)
+        return portable.half_jpeg(pdf, part, long_side, settings["quality"], rotate,
+                                  lambda height: half_rows(height, overlap))
     with tempfile.TemporaryDirectory(prefix="uc012-pipe-") as folder:
         os.chmod(folder, 0o700)
         full, half, target = (Path(folder) / name for name in ("page.bmp", "half.bmp", "half.jpg"))

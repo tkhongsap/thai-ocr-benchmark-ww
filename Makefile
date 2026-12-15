@@ -3,7 +3,7 @@ BENCH = $(PYTHON) -B -m thai_ocr
 export PDF EVIDENCE RELIABILITY ACCURACY
 .PHONY: setup demo test download accuracy reliability report replay help
 setup:
-	@$(PYTHON) -B -c 'import sys; assert sys.version_info >= (3,9), "Python 3.9+ required"; from thai_ocr import runner; print("Ready. Live image preparation requires macOS.")'
+	@$(PYTHON) -B -c 'import sys; assert sys.version_info >= (3,9), "Python 3.9+ required"; from thai_ocr import runner; print("Ready. Live OCR uses PDFKit on macOS and PyMuPDF on Windows and Linux.")'
 demo:
 	$(BENCH) demo
 test:

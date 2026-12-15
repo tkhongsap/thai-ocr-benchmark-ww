@@ -41,7 +41,7 @@ class Budget:
 def configure(path, systems, direct):
     values = {}
     if _present(path):
-        for line in path.read_text().splitlines():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():  # Notepad may add a byte-order mark
             name, sep, value = line.partition("=")
             if sep and not name.startswith("#"):
                 values[name.strip()] = value.strip().strip("'\"")

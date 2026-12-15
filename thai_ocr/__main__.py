@@ -1,5 +1,6 @@
 """Run from a clean checkout with Python 3.9+."""
 import argparse
+import glob
 import json
 import os
 from pathlib import Path
@@ -50,6 +51,23 @@ def arguments():
     return parser.parse_args()
 
 
+def pdf_files(inputs):
+    """PDF paths from files, folders and wildcards. cmd.exe and PowerShell do not expand *.pdf themselves."""
+    found = []
+    for item in inputs:
+        path = item.expanduser()
+        if path.is_dir():
+            matches = sorted(entry for entry in path.iterdir() if entry.suffix.lower() == ".pdf")
+        elif path.exists() or not any(mark in str(path) for mark in "*?["):
+            matches = [path]  # a real file, even one with brackets in its name
+        else:
+            matches = sorted(Path(match) for match in glob.glob(str(path)))
+        if not matches:
+            raise ValueError(f"No PDF files found for {item}")
+        found.extend(matches)
+    return list(dict.fromkeys(found))
+
+
 def combine(paths):
     data = dict(title="Thai OCR benchmark", reliability=[], accuracy=[])
     sources = []
@@ -67,6 +85,9 @@ def combine(paths):
 
 def main():
     os.umask(0o077)
+    for stream in (sys.stdout, sys.stderr):  # a Thai or Western Windows console cannot print every character
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     args = arguments()
     cmd = args.command
     if cmd == "demo":
@@ -78,7 +99,7 @@ def main():
         print("Recalculated both tables from evidence. All counts and rates match.")
     elif cmd == "report":
         data = combine(args.summaries)
-    home = args.home.expanduser().absolute()
+    home = Path(os.path.abspath(args.home.expanduser()))
     if home.resolve() == ROOT or ROOT in home.resolve().parents:
         raise ValueError("Use a private data directory outside the checkout.")
     cache = home / "thaiocrbench"
@@ -96,7 +117,7 @@ def main():
             else:
                 jobs.append((s, NAMES[s]))
         pages = (datasets.public_pages(cache) if cmd == "accuracy" else
-                 [page for pdf in args.pdfs for page in datasets.pdf_pages(pdf, home / "pdfs")])
+                 [page for pdf in pdf_files(args.pdfs) for page in datasets.pdf_pages(pdf, home / "pdfs")])
         pages = pages[:args.limit]
         low = sum(CALLS_PER_PAGE[s][0] for s, _ in jobs) * len(pages)
         high = sum(CALLS_PER_PAGE[s][1] for s, _ in jobs) * len(pages)

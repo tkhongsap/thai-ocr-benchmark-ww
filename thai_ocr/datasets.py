@@ -4,11 +4,17 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from urllib.parse import urlencode, urlsplit
+
+from . import portable
 
 REGISTRY = Path(__file__).resolve().parents[1] / "configs" / "thaibench.jsonl"
 REGISTRY_SHA = "c21ef5dbd6eedcebd5e63244d5e0b91eb3d18847e8a4e6fcf4d5643ea94d7a88"
@@ -28,16 +34,32 @@ def _rows():
     return sorted(map(json.loads, data.splitlines()), key=lambda p: p["row"])
 
 
-def _directory(path):
-    path = path.absolute()
+def _posix():
+    """Owner and mode checks apply on macOS and Linux. Windows protects the user profile with ACLs instead."""
+    return os.name != "nt"
+
+
+def _real(path):
+    """The path with `..` and `.` folded away, refused on macOS and Linux when it passes through a symlink.
+    Windows paths are resolved instead: short names and drive mappings would otherwise look like symlinks."""
+    path = Path(os.path.abspath(path))
+    if not _posix():
+        return path.resolve()
     if path != path.resolve():
-        raise ValueError("Use a real directory without symlinks.")
+        raise ValueError(f"Use a real path without symlinks: {path}")
+    return path
+
+
+def _directory(path):
+    path = _real(path)
     if not path.exists():
         if not path.parent.exists():
             _directory(path.parent)
         path.mkdir(mode=0o700)
     st = path.lstat()
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
+    if not stat.S_ISDIR(st.st_mode):
+        raise ValueError(f"Expected a directory: {path}")
+    if _posix() and (st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700):
         raise ValueError("Dataset directories must be owner-only (0700).")
     return path
 
@@ -47,23 +69,41 @@ def _present(path):
         st = path.lstat()
     except FileNotFoundError:
         return False
-    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600:
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Expected a regular file: {path}")
+    if _posix() and (st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600):
         raise ValueError("Dataset files must be owner-only regular files (0600).")
     return True
 
 
 def _write(path, data):
     # Publish only complete files. A competing writer cannot replace an existing cache entry.
-    with tempfile.NamedTemporaryFile(dir=path.parent) as out:
-        out.write(data)
-        out.flush()
-        os.link(out.name, path)
+    # The temporary file is closed before it is linked: Windows cannot link a file that is still open.
+    handle, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+        try:
+            os.link(name, path)
+        except FileExistsError:
+            raise
+        except OSError:  # a volume without hard links, such as exFAT
+            with open(path, "xb") as out:
+                out.write(data)
+    finally:
+        os.unlink(name)
+
+
+class Busy(ValueError):
+    """The dataset host asked for a pause (HTTP 429)."""
 
 
 def _get(url, limit):
     # Keep signed image URLs out of process arguments and exceptions.
     if any(ord(c) < 32 or c in '"\\' for c in url):
         raise ValueError("Invalid dataset URL.")
+    if not shutil.which("curl"):
+        return _get_python(url, limit)
     result = subprocess.run(
         ["curl", "-q", "--config", "-", "--fail", "--silent", "--location",
          "--proto", "=https", "--proto-redir", "=https", "--retry", "2",
@@ -71,9 +111,47 @@ def _get(url, limit):
          "--write-out", "\\n%{http_code}"],
         input=f'url = "{url}"\n'.encode(), capture_output=True)
     data, _, status = result.stdout.rpartition(b"\n")
+    if status.strip() == b"429":
+        raise Busy("ThaiOCRBench download paused by the host.")
     if result.returncode or not status.startswith(b"2") or len(data) > limit:
         raise ValueError("ThaiOCRBench download failed. Retry to resume verified pages.")
     return data
+
+
+def _get_python(url, limit):
+    """The same download without curl, for machines that do not have it. HTTPS only."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=90) as response:
+            if not response.geturl().startswith("https://"):
+                raise ValueError("ThaiOCRBench download failed. Retry to resume verified pages.")
+            data = response.read(limit + 1)
+    except urllib.error.HTTPError as error:
+        code = error.code
+        error.close()
+        if code == 429:
+            raise Busy("ThaiOCRBench download paused by the host.") from None
+        raise ValueError("ThaiOCRBench download failed. Retry to resume verified pages.") from None
+    except OSError:
+        raise ValueError("ThaiOCRBench download failed. Retry to resume verified pages.") from None
+    if len(data) > limit:
+        raise ValueError("ThaiOCRBench download failed. Retry to resume verified pages.")
+    return data
+
+
+PAUSE_SECONDS = 60
+PAUSES = 15
+
+
+def _patient(page, done, total):
+    """Fetch one page. The public host allows a few dozen pages a minute, so wait and continue when it says so."""
+    for _ in range(PAUSES):
+        try:
+            return _fetch(page)
+        except Busy:
+            print(f"{done}/{total} pages downloaded. The dataset host asked for a pause; "
+                  f"continuing in {PAUSE_SECONDS} seconds.", flush=True)
+            time.sleep(PAUSE_SECONDS)
+    raise ValueError("ThaiOCRBench download failed. Retry to resume verified pages.")
 
 
 def _fetch(page):
@@ -93,14 +171,15 @@ def _validated(root, fetch=False):
     root = _directory(root)
     images = _directory(root / "images")
     keys = _directory(root / "references")
-    for page in _rows():
+    rows = _rows()
+    for done, page in enumerate(rows):
         ident = page["id"]
         image, key = images / f"{ident}.jpg", keys / f"{ident}.txt"
         has_image, has_key = _present(image), _present(key)
         if has_image and has_key:
             blob, text = image.read_bytes(), key.read_bytes()
         elif fetch:
-            blob, text = _fetch(page)
+            blob, text = _patient(page, done, len(rows))
             if has_image:
                 blob = image.read_bytes()
             if has_key:
@@ -123,7 +202,7 @@ def download(root: Path):
 
 def _convert(command):
     if sys.platform != "darwin":
-        raise ValueError("Preparing PDFs requires macOS PDFKit and sips.")
+        raise ValueError("The macOS page tools need a Mac. Leave THAI_OCR_RENDERER unset on Windows and Linux.")
     try:
         done = subprocess.run(command, capture_output=True, timeout=600)
     except subprocess.TimeoutExpired:
@@ -177,8 +256,11 @@ def public_pages(root: Path) -> list[Page]:
 
     def convert(stage):
         for ident, image, _ in rows:
-            _convert(["/usr/bin/sips", "-s", "format", "pdf", str(image),
-                      "--out", str(stage / f"{ident}.pdf")])
+            if portable.active():
+                portable.image_pdf(image, stage / f"{ident}.pdf")
+            else:
+                _convert(["/usr/bin/sips", "-s", "format", "pdf", str(image),
+                          "--out", str(stage / f"{ident}.pdf")])
             yield ident
 
     folder, checksums = _pages(root, "pages", convert)
@@ -203,9 +285,9 @@ function run(argv) {
 
 def pdf_pages(pdf: Path, root: Path) -> list[Page]:
     """Split a private PDF with PDFKit. Never extract the document's text layer."""
-    pdf = pdf.absolute()
-    if pdf != pdf.resolve() or not pdf.is_file():
-        raise ValueError("Expected a PDF file without symlinks.")
+    pdf = _real(pdf)
+    if not pdf.is_file():
+        raise ValueError(f"Expected a PDF file: {pdf}")
     digest = hashlib.sha256()
     with pdf.open("rb") as source:
         for block in iter(lambda: source.read(1024 * 1024), b""):
@@ -216,7 +298,10 @@ def pdf_pages(pdf: Path, root: Path) -> list[Page]:
         return f"{name[:12]}-{number:04d}"
 
     def split(stage):
-        count = _convert(["/usr/bin/osascript", "-l", "JavaScript", "-e", PDFKIT, str(pdf), str(stage)])
+        if portable.active():
+            count = str(portable.split(pdf, stage)).encode()
+        else:
+            count = _convert(["/usr/bin/osascript", "-l", "JavaScript", "-e", PDFKIT, str(pdf), str(stage)])
         if not count.isdigit() or int(count) <= 0:
             raise ValueError("Expected a PDF with at least one page.")
         for n in range(1, int(count) + 1):
